@@ -1,5 +1,3 @@
-
-
 <section class="bg-light">
     <div class="container">
         <div class="structure-hero pt-lg-5 pt-4">
