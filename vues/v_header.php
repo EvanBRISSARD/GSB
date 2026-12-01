@@ -59,7 +59,7 @@
                                     </a>
                                 </li>
 
-                                <?php if ((int) ($_SESSION['habilitation'] ?? 0) === 2): ?>
+                                <?php if ($_SESSION['habilitation'] == 2 || $_SESSION['habilitation'] == 3): ?>
                                 <li>
                                     <a class="dropdown-item fw-bold"
                                         href="index.php?uc=rapport&action=rapportregion">

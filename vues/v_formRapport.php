@@ -36,6 +36,13 @@
                             <?= htmlspecialchars($formError, ENT_QUOTES, 'UTF-8') ?>
                         </div>
                     <?php endif; ?>
+                    <?php if (!empty($formWarning)): ?>
+                        <div class="alert alert-warning" role="alert" id="confirmationAbsence">
+                            <?= htmlspecialchars($formWarning, ENT_QUOTES, 'UTF-8') ?>
+                        </div>
+                    <?php endif; ?>
+                    <input type="hidden" name="confirmNoMedicament" id="confirmNoMedicament" value="<?= ($needsConfirmation ?? '') === 'medicament' ? '0' : '' ?>">
+                    <input type="hidden" name="confirmNoQuantite" id="confirmNoQuantite" value="<?= ($needsConfirmation ?? '') === 'quantite' ? '0' : '' ?>">
 
                     <div class="row g-4 align-items-stretch">
                         <div class="col-12 col-lg-7">
@@ -52,14 +59,14 @@
                                 <div class="row g-3">
                                     <div class="col-12 col-md-6">
                                         <label class="form-label" for="numeroRapport">Numéro de rapport <span class="text-danger">*</span></label>
-                                        <input class="form-control" type="number" id="numeroRapport" name="numeroRapport" min="1" required
+                                        <input class="form-control" type="number" id="numeroRapport" name="numeroRapport" min="1"
                                             <?= !empty($isEditing) || !empty($isViewing) ? 'readonly' : '' ?>
                                             value="<?= htmlspecialchars((string) ($formValues['numeroRapport'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
                                     </div>
 
                                     <div class="col-12 col-md-6">
                                         <label class="form-label" for="dateVisite">Date de visite <span class="text-danger">*</span></label>
-                                        <input class="form-control" type="date" id="dateVisite" name="dateVisite" required
+                                        <input class="form-control" type="date" id="dateVisite" name="dateVisite"
                                             <?= !empty($isViewing) ? 'readonly' : '' ?>
                                             value="<?= htmlspecialchars((string) ($formValues['dateVisite'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
                                     </div>
@@ -79,7 +86,7 @@
 
                                     <div class="col-12">
                                         <label class="form-label" for="motif">Motif <span class="text-danger">*</span></label>
-                                        <select class="form-select" id="motif" name="motif" required <?= !empty($isViewing) ? 'disabled' : '' ?>>
+                                        <select class="form-select" id="motif" name="motif" <?= !empty($isViewing) ? 'disabled' : '' ?>>
                                             <option value="" disabled <?= empty($formValues['motif']) ? 'selected' : '' ?>>Choisissez un motif</option>
                                             <?php foreach ($motifs as $motif): ?>
                                                 <option value="<?= htmlspecialchars((string) $motif['id_motif'], ENT_QUOTES, 'UTF-8') ?>"
@@ -90,9 +97,16 @@
                                         </select>
                                     </div>
 
+                                    <div class="col-12" id="motifAutreGroupe">
+                                        <label class="form-label" for="motifAutre">Motif autre <span class="text-danger" id="motifAutreObligatoire">*</span></label>
+                                        <input class="form-control" type="text" id="motifAutre" name="motifAutre" maxlength="255"
+                                            <?= !empty($isViewing) ? 'readonly' : '' ?>
+                                            value="<?= htmlspecialchars((string) ($formValues['motifAutre'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                    </div>
+
                                     <div class="col-12">
                                         <label class="form-label" for="praticien">Praticien concerné <span class="text-danger">*</span></label>
-                                        <select class="form-select" id="praticien" name="praticien" required <?= !empty($isViewing) ? 'disabled' : '' ?>>
+                                        <select class="form-select" id="praticien" name="praticien" <?= !empty($isViewing) ? 'disabled' : '' ?>>
                                             <option value="" disabled <?= empty($formValues['praticien']) ? 'selected' : '' ?>>Choisissez un praticien</option>
                                             <?php foreach ($praticiens as $praticien): ?>
                                                 <option value="<?= htmlspecialchars((string) $praticien['PRA_NUM'], ENT_QUOTES, 'UTF-8') ?>"
@@ -104,12 +118,12 @@
                                     </div>
 
                                     <div class="col-12">
-                                        <label class="form-label" for="remplacant">Remplaçant</label>
-                                        <select class="form-select" id="remplacant" name="remplacant" <?= !empty($isViewing) ? 'disabled' : '' ?>>
-                                            <option value="" <?= empty($formValues['remplacant']) ? 'selected' : '' ?>>Aucun remplaçant</option>
+                                        <label class="form-label" for="remplaçant">Remplaçant</label>
+                                        <select class="form-select" id="remplaçant" name="remplaçant" <?= !empty($isViewing) ? 'disabled' : '' ?>>
+                                            <option value="" <?= empty($formValues['remplaçant']) ? 'selected' : '' ?>>Aucun remplaçant</option>
                                             <?php foreach ($praticiens as $praticien): ?>
                                                 <option value="<?= htmlspecialchars((string) $praticien['PRA_NUM'], ENT_QUOTES, 'UTF-8') ?>"
-                                                    <?= (string) ($formValues['remplacant'] ?? '') === (string) $praticien['PRA_NUM'] ? 'selected' : '' ?>>
+                                                    <?= (string) ($formValues['remplaçant'] ?? '') === (string) $praticien['PRA_NUM'] ? 'selected' : '' ?>>
                                                     <?= htmlspecialchars($praticien['PRA_NUM'] . ' - ' . $praticien['PRA_NOM'] . ' ' . $praticien['PRA_PRENOM'], ENT_QUOTES, 'UTF-8') ?>
                                                 </option>
                                             <?php endforeach; ?>
@@ -118,14 +132,42 @@
 
                                     <div class="col-12">
                                         <label class="form-label" for="bilan">Bilan du rapport <span class="text-danger">*</span></label>
-                                        <textarea class="form-control" id="bilan" name="bilan" rows="6" maxlength="255" required <?= !empty($isViewing) ? 'readonly' : '' ?>><?= htmlspecialchars((string) ($formValues['bilan'] ?? ''), ENT_QUOTES, 'UTF-8') ?></textarea>
+                                        <textarea class="form-control" id="bilan" name="bilan" rows="6" maxlength="255" <?= !empty($isViewing) ? 'readonly' : '' ?>><?= htmlspecialchars((string) ($formValues['bilan'] ?? ''), ENT_QUOTES, 'UTF-8') ?></textarea>
+                                    </div>
+
+                                    <div class="col-12 col-md-6">
+                                        <label class="form-label" for="niveauConfiance">Niveau de confiance <span class="text-danger">*</span></label>
+                                        <select class="form-select" id="niveauConfiance" name="niveauConfiance" <?= !empty($isViewing) ? 'disabled' : '' ?>>
+                                            <option value="">Choisissez un niveau</option>
+                                            <?php for ($niveau = 1; $niveau <= 5; $niveau++): ?>
+                                                <option value="<?= $niveau ?>" <?= (string) ($formValues['niveauConfiance'] ?? '') === (string) $niveau ? 'selected' : '' ?>><?= $niveau ?></option>
+                                            <?php endfor; ?>
+                                        </select>
                                     </div>
                                 </div>
                             </section>
                         </div>
 
                         <div class="col-12 col-lg-5">
-                            <section class="echantillons-panel bg-white border rounded-3 shadow-sm p-3 p-md-4 h-100">
+                            <section class="bg-white border rounded-3 shadow-sm p-3 p-md-4 mb-4">
+                                <h2 class="h4 mb-3">Médicaments présentés</h2>
+                                <p class="text-muted">Sélectionnez jusqu’à 2 médicaments présentés.</p>
+                                <?php for ($index = 0; $index < 2; $index++): ?>
+                                    <div class="mb-3">
+                                        <label class="form-label" for="medicamentPresente<?= $index ?>">Médicament présenté <?= $index + 1 ?></label>
+                                        <select class="form-select medicament-presente" id="medicamentPresente<?= $index ?>" name="medicamentsPresentes[]" <?= !empty($isViewing) ? 'disabled' : '' ?>>
+                                            <option value="">Aucun médicament présenté</option>
+                                            <?php foreach ($medicaments as $medicament): ?>
+                                                <option value="<?= htmlspecialchars($medicament['MED_DEPOTLEGAL'], ENT_QUOTES, 'UTF-8') ?>"
+                                                    <?= (string) ($formValues['medicamentsPresentes'][$index] ?? '') === (string) $medicament['MED_DEPOTLEGAL'] ? 'selected' : '' ?>>
+                                                    <?= htmlspecialchars($medicament['MED_NOMCOMMERCIAL'] . ' (' . $medicament['MED_DEPOTLEGAL'] . ')', ENT_QUOTES, 'UTF-8') ?>
+                                                </option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                    </div>
+                                <?php endfor; ?>
+                            </section>
+                            <section class="echantillons-panel bg-white border rounded-3 shadow-sm p-3 p-md-4">
                                 <div class="echantillons-entete mb-4">
                                     <div class="d-flex align-items-center gap-3">
                                         <img src="assets/img/pillule.png" alt="Logo de rapport" class="img-fluid rounded-3 shadow-sm p-2 bg-light" style="width: 60px; height: 60px; object-fit: contain;">
@@ -150,12 +192,12 @@
                                                 <?php endforeach; ?>
                                             </select>
                                         </div>
-                                        <div class="col-3">
+                                        <div class="col-6 col-md-3">
                                             <label class="form-label" for="echantillonQuantite0">Quantité</label>
                                             <input class="form-control echantillon-quantite" type="number" id="echantillonQuantite0"
                                                 name="echantillons[0][quantite]" min="1" step="1" <?= !empty($isViewing) ? 'readonly' : '' ?>>
                                         </div>
-                                        <div class="col-2">
+                                        <div class="col-6 col-md-2">
                                             <button class="btn btn-outline-secondary w-100 retirer-echantillon" type="button" aria-label="Retirer cet échantillon" title="Retirer cet échantillon" hidden>
                                                 <i class="bi bi-trash3" aria-hidden="true"></i>
                                             </button>
@@ -185,12 +227,12 @@
                                         <?php endforeach; ?>
                                     </select>
                                 </div>
-                                <div class="col-3">
+                                <div class="col-6 col-md-3">
                                     <label class="form-label" for="echantillonQuantite__INDEX__">Quantité</label>
                                     <input class="form-control echantillon-quantite" type="number" id="echantillonQuantite__INDEX__"
                                         name="echantillons[__INDEX__][quantite]" min="1" step="1">
                                 </div>
-                                <div class="col-2">
+                                <div class="col-6 col-md-2">
                                     <button class="btn btn-outline-secondary w-100 retirer-echantillon" type="button" aria-label="Retirer cet échantillon" title="Retirer cet échantillon">
                                         <i class="bi bi-trash3" aria-hidden="true"></i>
                                     </button>
@@ -282,6 +324,10 @@
         liste.addEventListener('change', mettreAJourObligatoire);
 
         ajouter.addEventListener('click', () => {
+            if (liste.querySelectorAll('.echantillon-ligne').length >= 10) {
+                window.alert('Un rapport ne peut contenir que 10 échantillons maximum.');
+                return;
+            }
             const index = Number(liste.dataset.prochainIndex || liste.querySelectorAll('.echantillon-ligne').length);
             const ligne = modele.content.firstElementChild.cloneNode(true);
             ligne.innerHTML = ligne.innerHTML.split('__INDEX__').join(String(index));
@@ -305,8 +351,8 @@
             select.value = valeursExistantes[0].medicament || '';
             quantite.value = valeursExistantes[0].quantite || '';
             if (valeursExistantes[0].medicament || valeursExistantes[0].quantite) {
-                select.required = true;
-                quantite.required = true;
+                select.required = false;
+                quantite.required = false;
             }
             valeursExistantes.slice(1).forEach((echantillon) => {
                 ajouter.click();
@@ -316,8 +362,53 @@
                 selectAjoute.value = echantillon.medicament || '';
                 quantiteAjoutee.value = echantillon.quantite || '';
                 if (echantillon.medicament || echantillon.quantite) {
-                    selectAjoute.required = true;
-                    quantiteAjoutee.required = true;
+                    selectAjoute.required = false;
+                    quantiteAjoutee.required = false;
+                }
+            });
+        }
+
+        const formulaire = liste.closest('form');
+        if (formulaire && !lectureSeule) {
+            formulaire.addEventListener('submit', (event) => {
+                const lignes = liste.querySelectorAll('.echantillon-ligne');
+                const produits = Array.from(lignes).filter((ligne) =>
+                    ligne.querySelector('.echantillon-medicament').value !== ''
+                );
+                const quantitesManquantes = produits.length === 0 || produits.some((ligne) =>
+                    ligne.querySelector('.echantillon-quantite').value === ''
+                );
+
+                const medicamentsPresentes = Array.from(document.querySelectorAll('.medicament-presente'))
+                    .map((select) => select.value)
+                    .filter((value) => value !== '');
+
+                if (medicamentsPresentes.length === 0 && document.getElementById('confirmNoMedicament').value !== '1') {
+                    if (!window.confirm('Aucun médicament présenté n’a été renseigné. Souhaitez-vous poursuivre sans médicament présenté ?')) {
+                        event.preventDefault();
+                        return;
+                    }
+                    document.getElementById('confirmNoMedicament').value = '1';
+                }
+
+                if (quantitesManquantes && document.getElementById('confirmNoQuantite').value !== '1') {
+                    if (!window.confirm('Aucune quantité d’échantillon n’a été renseignée. Souhaitez-vous poursuivre sans quantité d’échantillon ?')) {
+                        event.preventDefault();
+                        return;
+                    }
+                    document.getElementById('confirmNoQuantite').value = '1';
+                }
+
+                const definitive = document.getElementById('saisieDefinitive');
+                const motif = document.getElementById('motif');
+                const motifAutre = document.getElementById('motifAutre');
+                if (definitive && definitive.checked && motif && motif.selectedOptions[0]) {
+                    const libelleMotif = motif.selectedOptions[0].text.trim();
+                    if (libelleMotif === 'Autre' && motifAutre && motifAutre.value.trim() === '') {
+                        window.alert('Veuillez saisir le motif autre.');
+                        motifAutre.focus();
+                        event.preventDefault();
+                    }
                 }
             });
         }

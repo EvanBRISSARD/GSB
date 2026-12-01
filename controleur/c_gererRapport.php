@@ -9,6 +9,12 @@ if (empty($_SESSION['login'])) {
 include_once __DIR__ . '/../modele/praticien.modele.inc.php';
 include_once __DIR__ . '/../modele/rapport.modele.inc.php';
 
+try {
+    assurerSchemaRapportVisite();
+} catch (Throwable $e) {
+    error_log('Erreur lors de la préparation du schéma des rapports : ' . $e->getMessage());
+}
+
 if (!isset($_REQUEST['action']) || empty($_REQUEST['action'])) {
     $action = "connexion";
 } else {
@@ -37,7 +43,7 @@ switch ($action) {
     }
 
     case 'rapportregion': {
-        if ((int) ($_SESSION['habilitation'] ?? 0) !== 2) {
+        if (!$_SESSION['habilitation'] == 2 || !$_SESSION['habilitation'] == 3){
             include("vues/v_accesInterdit.php");
             break;
         }
@@ -88,6 +94,7 @@ switch ($action) {
                 );
                 if ($rapport) {
                     $echantillons = getEchantillonsRapport($proprietaire, $numero);
+                    $medicamentsPresentes = getMedicamentsPresentesRapport($proprietaire, $numero);
                 } else {
                     $rapportError = 'Le rapport demandé est introuvable ou vous n’êtes pas autorisé à le consulter.';
                 }
@@ -109,6 +116,7 @@ switch ($action) {
                 'dateVisite' => (string) $rapport['RAP_DATEVISITE'],
                 'matriculeCollaborateur' => (string) $rapport['COL_MATRICULE'],
                 'motif' => (string) $rapport['id_motif'],
+                'motifAutre' => (string) ($rapport['AUTRE_MOTIF_VISITE'] ?? ''),
                 'praticien' => (string) $rapport['PRA_NUM'],
                 'remplacant' => (string) ($rapport['PRA_NUM_REMPLACANT'] ?? ''),
                 'bilan' => (string) ($rapport['RAP_BILAN'] ?? ''),
@@ -119,6 +127,7 @@ switch ($action) {
                         'quantite' => (string) ($echantillon['quantite'] ?? ''),
                     ];
                 }, $echantillons),
+                'medicamentsPresentes' => array_values($medicamentsPresentes),
             ];
         }
 
@@ -137,6 +146,26 @@ switch ($action) {
         $isEditing = $action === 'modifierRapport';
         $editingReport = null;
         $numeroEdition = null;
+
+        if (!$isEditing && $_SERVER['REQUEST_METHOD'] !== 'POST' && ($_GET['nouveau'] ?? '') !== '1') {
+            $matricule = (string) ($_SESSION['matricule'] ?? '');
+            $rapportError = null;
+            $rapportsEnCours = [];
+            if ($matricule === '') {
+                $rapportError = 'Votre matricule de collaborateur est introuvable. Veuillez vous reconnecter.';
+            } else {
+                try {
+                    $rapportsEnCours = getRapportsEnCours($matricule);
+                    if ($rapportsEnCours !== []) {
+                        include("vues/v_rapportsEnCours.php");
+                        break;
+                    }
+                } catch (Throwable $e) {
+                    error_log('Erreur lors du chargement des rapports en cours : ' . $e->getMessage());
+                    $rapportError = 'Les rapports en cours n’ont pas pu être chargés.';
+                }
+            }
+        }
 
         if ($isEditing) {
             $numeroEdition = filter_var($_GET['numero'] ?? null, FILTER_VALIDATE_INT, [
@@ -162,6 +191,7 @@ switch ($action) {
                     exit;
                 }
                 $echantillonsExistants = getEchantillonsRapport($matricule, $numeroEdition);
+                $medicamentsPresentesExistants = getMedicamentsPresentesRapport($matricule, $numeroEdition);
             } catch (PDOException $e) {
                 error_log('Erreur lors du chargement du rapport à modifier : ' . $e->getMessage());
                 $_SESSION['alert'] = ['type' => 'danger', 'text' => 'Le rapport n’a pas pu être chargé.'];
@@ -174,7 +204,10 @@ switch ($action) {
         $motifs = getAllMotifsVisite();
         $medicaments = getAllMedicamentsPourRapport();
         $formValues = [];
-        foreach (['numeroRapport', 'dateVisite', 'motif', 'praticien', 'remplacant', 'bilan', 'saisieDefinitive'] as $field) {
+        if (!$isEditing) {
+            $formValues['numeroRapport'] = (string) getProchainNumeroRapport((string) ($_SESSION['matricule'] ?? ''));
+        }
+        foreach (['numeroRapport', 'dateVisite', 'motif', 'motifAutre', 'praticien', 'remplacant', 'bilan', 'niveauConfiance', 'saisieDefinitive'] as $field) {
             if (isset($_POST[$field]) && is_scalar($_POST[$field])) {
                 $formValues[$field] = (string) $_POST[$field];
             }
@@ -199,9 +232,11 @@ switch ($action) {
                 'numeroRapport' => (string) $editingReport['RAP_NUM'],
                 'dateVisite' => (string) $editingReport['RAP_DATEVISITE'],
                 'motif' => (string) $editingReport['id_motif'],
+                'motifAutre' => (string) ($editingReport['AUTRE_MOTIF_VISITE'] ?? ''),
                 'praticien' => (string) $editingReport['PRA_NUM'],
                 'remplacant' => (string) ($editingReport['PRA_NUM_REMPLACANT'] ?? ''),
                 'bilan' => (string) ($editingReport['RAP_BILAN'] ?? ''),
+                'niveauConfiance' => (string) ($editingReport['RAP_NIVEAU_CONFIANCE'] ?? ''),
                 'echantillons' => array_map(static function (array $echantillon): array {
                     return [
                         'medicament' => (string) $echantillon['medicament'],
@@ -210,6 +245,7 @@ switch ($action) {
                 }, $echantillonsExistants),
             ], $formValues);
         }
+
         $formError = null;
 
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -219,123 +255,192 @@ switch ($action) {
                     return is_scalar($value) ? trim((string) $value) : '';
                 };
                 $matricule = (string) ($_SESSION['matricule'] ?? '');
-                $numero = filter_var($postString('numeroRapport'), FILTER_VALIDATE_INT, [
-                    'options' => ['min_range' => 1]
-                ]);
                 $dateVisite = $postString('dateVisite');
-                $dateParts = explode('-', $dateVisite);
-                $motif = filter_var($postString('motif'), FILTER_VALIDATE_INT, [
-                    'options' => ['min_range' => 1]
-                ]);
-                $praticien = filter_var($postString('praticien'), FILTER_VALIDATE_INT, [
-                    'options' => ['min_range' => 1]
-                ]);
+                $motifValeur = $postString('motif');
+                $praticienValeur = $postString('praticien');
                 $remplacantValeur = $postString('remplacant');
-                $remplacant = $remplacantValeur === '' ? null : filter_var($remplacantValeur, FILTER_VALIDATE_INT, [
-                    'options' => ['min_range' => 1]
-                ]);
                 $bilan = $postString('bilan');
-                $longueurBilan = preg_match_all('/./us', $bilan);
+                $motifAutre = $postString('motifAutre');
+                $niveauConfianceValeur = $postString('niveauConfiance');
+                $definitif = $postString('saisieDefinitive') === '1';
 
                 if ($matricule === '') {
                     throw new InvalidArgumentException('Votre matricule de collaborateur est introuvable. Veuillez vous reconnecter.');
                 }
-                if ($numero === false) {
-                    throw new InvalidArgumentException('Le numéro de rapport doit être un entier positif.');
+
+                $numero = $isEditing
+                    ? $numeroEdition
+                    : getProchainNumeroRapport($matricule);
+                if ($numero === false || $numero < 1) {
+                    throw new InvalidArgumentException('Le numéro de rapport n’a pas pu être attribué.');
                 }
-                if ($isEditing && $numero !== $numeroEdition) {
-                    throw new InvalidArgumentException('Le numéro du rapport ne peut pas être modifié.');
+
+                $motif = $motifValeur === '' ? null : filter_var($motifValeur, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                $praticien = $praticienValeur === '' ? null : filter_var($praticienValeur, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                $remplacant = $remplacantValeur === '' ? null : filter_var($remplacantValeur, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+                $manquants = [];
+                if ($definitif) {
+                    if ($praticien === null || $praticien === false) $manquants[] = 'Code praticien';
+                    if ($dateVisite === '') $manquants[] = 'Date de visite';
+                    if ($motif === null || $motif === false) $manquants[] = 'Motif de visite';
+                    if ($bilan === '') $manquants[] = 'Bilan';
+                    if ($niveauConfianceValeur === '') $manquants[] = 'Niveau de confiance';
+                    if ($manquants !== []) {
+                        throw new InvalidArgumentException('Veuillez renseigner les champs obligatoires : ' . implode(', ', $manquants) . '.');
+                    }
                 }
-                if (
-                    preg_match('/^\d{4}-\d{2}-\d{2}$/D', $dateVisite) !== 1
-                    || count($dateParts) !== 3
-                    || !checkdate((int) $dateParts[1], (int) $dateParts[2], (int) $dateParts[0])
-                ) {
-                    throw new InvalidArgumentException('Veuillez saisir une date de visite valide.');
+
+                if ($dateVisite !== '') {
+                    $dateParts = explode('-', $dateVisite);
+                    if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $dateVisite) !== 1
+                        || count($dateParts) !== 3
+                        || !checkdate((int) $dateParts[1], (int) $dateParts[2], (int) $dateParts[0])) {
+                        throw new InvalidArgumentException('Veuillez saisir une date de visite valide.');
+                    }
                 }
-                if ($motif === false || !in_array((string) $motif, array_map('strval', array_column($motifs, 'id_motif')), true)) {
+
+                if ($motif !== null && $motif !== false
+                    && !in_array((string) $motif, array_map('strval', array_column($motifs, 'id_motif')), true)) {
                     throw new InvalidArgumentException('Veuillez sélectionner un motif valide.');
                 }
-                if ($praticien === false || !in_array((string) $praticien, array_map('strval', array_column($praticiens, 'PRA_NUM')), true)) {
+                if ($praticien !== null && $praticien !== false
+                    && !in_array((string) $praticien, array_map('strval', array_column($praticiens, 'PRA_NUM')), true)) {
                     throw new InvalidArgumentException('Veuillez sélectionner un praticien valide.');
                 }
-                if ($remplacantValeur !== '' && ($remplacant === false || !in_array((string) $remplacant, array_map('strval', array_column($praticiens, 'PRA_NUM')), true))) {
+                if ($remplacant !== null && $remplacant !== false
+                    && !in_array((string) $remplacant, array_map('strval', array_column($praticiens, 'PRA_NUM')), true)) {
                     throw new InvalidArgumentException('Veuillez sélectionner un remplaçant valide.');
                 }
-                if ($bilan === '' || $longueurBilan === false || $longueurBilan > 255) {
-                    throw new InvalidArgumentException('Le bilan est obligatoire et ne doit pas dépasser 255 caractères.');
+                $longueurBilan = preg_match_all('/./us', $bilan);
+                if ($longueurBilan === false || $longueurBilan > 255) {
+                    throw new InvalidArgumentException('Le bilan ne doit pas dépasser 255 caractères.');
+                }
+
+                $niveauConfiance = $niveauConfianceValeur === ''
+                    ? null
+                    : filter_var($niveauConfianceValeur, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 5]]);
+                if ($niveauConfiance === false) {
+                    throw new InvalidArgumentException('Veuillez sélectionner un niveau de confiance compris entre 1 et 5.');
+                }
+
+                if ($definitif && $motif !== null && $motif !== false) {
+                    $libelleMotif = '';
+                    foreach ($motifs as $motifInfo) {
+                        if ((int) $motifInfo['id_motif'] === (int) $motif) {
+                            $libelleMotif = (string) $motifInfo['libelle_motif'];
+                            break;
+                        }
+                    }
+                    if ($libelleMotif === 'Autre' && $motifAutre === '') {
+                        throw new InvalidArgumentException('Veuillez saisir le motif autre.');
+                    }
                 }
 
                 $codesMedicaments = array_map('strval', array_column($medicaments, 'MED_DEPOTLEGAL'));
+                $medicamentsPresentes = [];
+                $medicamentsPresentesPost = $_POST['medicamentsPresentes'] ?? [];
+                if (!is_array($medicamentsPresentesPost)) {
+                    throw new InvalidArgumentException('Les médicaments présentés sont invalides.');
+                }
+                foreach ($medicamentsPresentesPost as $codeMedicament) {
+                    $codeMedicament = is_scalar($codeMedicament) ? trim((string) $codeMedicament) : '';
+                    if ($codeMedicament === '') continue;
+                    if (!in_array($codeMedicament, $codesMedicaments, true)) {
+                        throw new InvalidArgumentException('Chaque médicament présenté doit être valide.');
+                    }
+                    if (in_array($codeMedicament, $medicamentsPresentes, true)) {
+                        throw new InvalidArgumentException('Un même médicament présenté ne peut être sélectionné qu’une seule fois.');
+                    }
+                    $medicamentsPresentes[] = $codeMedicament;
+                }
+                if (count($medicamentsPresentes) > 2) {
+                    throw new InvalidArgumentException('Un rapport ne peut présenter que 0, 1 ou 2 médicaments maximum.');
+                }
+
                 $echantillons = [];
                 $codesSelectionnes = [];
+                $absenceMedicament = count($medicamentsPresentes) === 0;
+                $absenceQuantite = false;
                 $saisiesEchantillons = $_POST['echantillons'] ?? [];
                 if (!is_array($saisiesEchantillons)) {
                     throw new InvalidArgumentException('Les échantillons saisis sont invalides.');
                 }
+                $echantillonsActifs = 0;
                 foreach ($saisiesEchantillons as $echantillon) {
                     if (!is_array($echantillon)) {
                         throw new InvalidArgumentException('Les échantillons saisis sont invalides.');
                     }
-
                     $codeMedicament = isset($echantillon['medicament']) && is_scalar($echantillon['medicament'])
-                        ? trim((string) $echantillon['medicament'])
-                        : '';
+                        ? trim((string) $echantillon['medicament']) : '';
                     $quantiteValeur = isset($echantillon['quantite']) && is_scalar($echantillon['quantite'])
-                        ? trim((string) $echantillon['quantite'])
-                        : '';
-                    if ($codeMedicament === '' && $quantiteValeur === '') {
+                        ? trim((string) $echantillon['quantite']) : '';
+                    if ($codeMedicament === '' && $quantiteValeur === '') continue;
+
+                    $echantillonsActifs++;
+                    if ($echantillonsActifs > 10) {
+                        throw new InvalidArgumentException('Un rapport ne peut contenir que 10 échantillons maximum.');
+                    }
+                    if ($codeMedicament === '') {
+                        throw new InvalidArgumentException('Pour chaque échantillon, sélectionnez un médicament.');
+                    }
+                    if ($quantiteValeur === '') {
+                        $absenceQuantite = true;
                         continue;
                     }
-                    if ($codeMedicament === '' || $quantiteValeur === '') {
-                        throw new InvalidArgumentException('Pour chaque échantillon, sélectionnez un médicament et indiquez une quantité.');
-                    }
-
-                    $quantite = filter_var($quantiteValeur, FILTER_VALIDATE_INT, [
-                        'options' => ['min_range' => 1, 'max_range' => 2147483647]
-                    ]);
+                    $quantite = filter_var($quantiteValeur, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 2147483647]]);
                     if (!in_array($codeMedicament, $codesMedicaments, true) || $quantite === false) {
                         throw new InvalidArgumentException('Chaque échantillon doit contenir un médicament valide et une quantité entière positive.');
                     }
                     if (in_array($codeMedicament, $codesSelectionnes, true)) {
                         throw new InvalidArgumentException('Un même médicament ne peut être saisi qu’une seule fois dans les échantillons.');
                     }
-
                     $codesSelectionnes[] = $codeMedicament;
-                    $echantillons[] = [
-                        'medicament' => $codeMedicament,
-                        'quantite' => $quantite,
-                    ];
+                    $echantillons[] = ['medicament' => $codeMedicament, 'quantite' => $quantite];
+                }
+
+                if ($echantillonsActifs === 0) {
+                    $absenceQuantite = true;
                 }
 
                 $donneesRapport = [
                     'matricule' => $matricule,
                     'numero' => $numero,
-                    'date_visite' => $dateVisite,
-                    'bilan' => $bilan,
-                    'definitif' => $postString('saisieDefinitive') === '1',
-                    'praticien' => $praticien,
-                    'motif' => $motif,
-                    'remplacant' => $remplacant,
+                    'date_visite' => $dateVisite === '' ? null : $dateVisite,
+                    'bilan' => $bilan === '' ? null : $bilan,
+                    'definitif' => $definitif,
+                    'praticien' => $praticien ?: null,
+                    'motif' => $motif ?: null,
+                    'remplacant' => $remplacant ?: null,
+                    'motif_autre' => $motifAutre === '' ? null : $motifAutre,
+                    'niveau_confiance' => $niveauConfiance,
                 ];
                 if ($isEditing) {
-                    modifierRapportVisite($matricule, $numeroEdition, $donneesRapport, $echantillons);
+                    modifierRapportVisite($matricule, $numeroEdition, $donneesRapport, $echantillons, $medicamentsPresentes);
                 } else {
-                    enregistrerRapportVisite($donneesRapport, $echantillons);
+                    enregistrerRapportVisite($donneesRapport, $echantillons, $medicamentsPresentes);
                 }
 
                 $_SESSION['alert'] = [
                     'type' => 'success',
-                    'text' => $isEditing
-                        ? 'Le rapport de visite a été modifié avec succès.'
-                        : 'Le rapport de visite a été enregistré avec succès.'
+                    'text' => $definitif
+                        ? 'Le rapport de visite a été validé définitivement.'
+                        : 'Le rapport de visite a été enregistré en cours de saisie.'
                 ];
                 header($isEditing
                     ? 'Location: index.php?uc=rapport&action=voirrapport&matricule=' . rawurlencode($matricule) . '&numero=' . $numeroEdition
-                    : 'Location: index.php?uc=rapport&action=formrapportdevisite');
+                    : 'Location: index.php?uc=rapport&action=mesrapports');
                 exit;
             } catch (InvalidArgumentException $e) {
-                $formError = $e->getMessage();
+                if ($e->getMessage() === 'CONFIRM_NO_MEDICAMENT') {
+                    $formWarning = 'Aucun médicament présenté n’a été renseigné. Souhaitez-vous poursuivre l’enregistrement sans médicament présenté ?';
+                    $needsConfirmation = 'medicament';
+                } elseif ($e->getMessage() === 'CONFIRM_NO_QUANTITE') {
+                    $formWarning = 'Aucune quantité d’échantillon n’a été renseignée. Souhaitez-vous poursuivre l’enregistrement sans quantité d’échantillon ?';
+                    $needsConfirmation = 'quantite';
+                } else {
+                    $formError = $e->getMessage();
+                }
             } catch (PDOException $e) {
                 error_log('Erreur lors de l’enregistrement du rapport de visite : ' . $e->getMessage());
                 $formError = 'Le rapport n’a pas pu être enregistré. Vérifiez que son numéro n’est pas déjà utilisé et que les données sont valides.';

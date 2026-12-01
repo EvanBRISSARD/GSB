@@ -5,6 +5,13 @@
             <p class="text text-center">Retrouvez les rapports que vous avez rédigés.</p>
         </div>
 
+        <?php if (!empty($_SESSION['alert'])): ?>
+            <div class="alert alert-<?= htmlspecialchars($_SESSION['alert']['type'], ENT_QUOTES, 'UTF-8') ?>" role="status">
+                <?= htmlspecialchars($_SESSION['alert']['text'], ENT_QUOTES, 'UTF-8') ?>
+            </div>
+            <?php unset($_SESSION['alert']); ?>
+        <?php endif; ?>
+
         <?php if (!empty($rapportError)): ?>
             <div class="alert alert-danger" role="alert">
                 <?= htmlspecialchars($rapportError, ENT_QUOTES, 'UTF-8') ?>

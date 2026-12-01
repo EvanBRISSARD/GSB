@@ -130,30 +130,10 @@ function getEchantillonsRapport(string $matricule, int $numero): array
          ORDER BY m.MED_NOMCOMMERCIAL'
     );
     $req->execute([':matricule' => $matricule, ':numero' => $numero]);
-    $echantillons = $req->fetchAll(PDO::FETCH_ASSOC);
-
-    if ($echantillons !== []) {
-        return $echantillons;
-    }
-
-    $req = $pdo->prepare(
-        'SELECT MED_DEPOTLEGAL_1, MED_DEPOTLEGAL_2
-         FROM rapport_visite
-         WHERE COL_MATRICULE = :matricule AND RAP_NUM = :numero'
-    );
-    $req->execute([':matricule' => $matricule, ':numero' => $numero]);
-    $medicaments = $req->fetch(PDO::FETCH_ASSOC);
-    if (!$medicaments) {
-        return [];
-    }
-
-    return array_values(array_filter([
-        $medicaments['MED_DEPOTLEGAL_1'] ? ['medicament' => $medicaments['MED_DEPOTLEGAL_1'], 'nom' => null, 'quantite' => null] : null,
-        $medicaments['MED_DEPOTLEGAL_2'] ? ['medicament' => $medicaments['MED_DEPOTLEGAL_2'], 'nom' => null, 'quantite' => null] : null,
-    ]));
+    return $req->fetchAll(PDO::FETCH_ASSOC);
 }
 
-function enregistrerRapportVisite(array $rapport, array $echantillons): void
+function enregistrerRapportVisite(array $rapport, array $echantillons, array $medicamentsPresentes = []): void
 {
     $pdo = connexionPDO();
     $pdo->beginTransaction();
@@ -167,10 +147,12 @@ function enregistrerRapportVisite(array $rapport, array $echantillons): void
             'INSERT INTO rapport_visite
                 (COL_MATRICULE, RAP_NUM, RAP_DATEVISITE, RAP_BILAN, RAP_DATESAISIE,
                  RAP_ETAT, PRA_NUM, id_motif, PRA_NUM_REMPLACANT,
+                 AUTRE_MOTIF_VISITE, RAP_NIVEAU_CONFIANCE,
                  MED_DEPOTLEGAL_1, MED_DEPOTLEGAL_2)
              VALUES
                 (:matricule, :numero, :date_visite, :bilan, :date_saisie,
-                 :etat, :praticien, :motif, :remplacant, :medicament1, :medicament2)'
+                 :etat, :praticien, :motif, :remplacant, :motif_autre, :niveau_confiance,
+                 :medicament1, :medicament2)'
         );
         $reqRapport->execute([
             ':matricule' => $rapport['matricule'],
@@ -182,6 +164,8 @@ function enregistrerRapportVisite(array $rapport, array $echantillons): void
             ':praticien' => $rapport['praticien'],
             ':motif' => $rapport['motif'],
             ':remplacant' => $rapport['remplacant'],
+            ':motif_autre' => $rapport['motif_autre'] ?? null,
+            ':niveau_confiance' => $rapport['niveau_confiance'] ?? null,
             ':medicament1' => $medicament1,
             ':medicament2' => $medicament2,
         ]);
@@ -208,7 +192,7 @@ function enregistrerRapportVisite(array $rapport, array $echantillons): void
     }
 }
 
-function modifierRapportVisite(string $matricule, int $numero, array $rapport, array $echantillons): void
+function modifierRapportVisite(string $matricule, int $numero, array $rapport, array $echantillons, array $medicamentsPresentes = []): void
 {
     $pdo = connexionPDO();
     $pdo->beginTransaction();
@@ -228,11 +212,15 @@ function modifierRapportVisite(string $matricule, int $numero, array $rapport, a
             throw new InvalidArgumentException('Ce rapport est définitif et ne peut plus être modifié.');
         }
 
-        $medicaments = array_values($echantillons);
+        $medicamentsPresentes = array_values($medicamentsPresentes);
+        $medicament1 = $medicamentsPresentes[0] ?? null;
+        $medicament2 = $medicamentsPresentes[1] ?? null;
+
         $reqRapport = $pdo->prepare(
             'UPDATE rapport_visite
              SET RAP_DATEVISITE = :date_visite, RAP_BILAN = :bilan, RAP_ETAT = :etat,
                  PRA_NUM = :praticien, id_motif = :motif, PRA_NUM_REMPLACANT = :remplacant,
+                 AUTRE_MOTIF_VISITE = :motif_autre, RAP_NIVEAU_CONFIANCE = :niveau_confiance,
                  MED_DEPOTLEGAL_1 = :medicament1, MED_DEPOTLEGAL_2 = :medicament2
              WHERE COL_MATRICULE = :matricule AND RAP_NUM = :numero'
         );
@@ -243,8 +231,10 @@ function modifierRapportVisite(string $matricule, int $numero, array $rapport, a
             ':praticien' => $rapport['praticien'],
             ':motif' => $rapport['motif'],
             ':remplacant' => $rapport['remplacant'],
-            ':medicament1' => $medicaments[0]['medicament'] ?? null,
-            ':medicament2' => $medicaments[1]['medicament'] ?? null,
+            ':motif_autre' => $rapport['motif_autre'] ?? null,
+            ':niveau_confiance' => $rapport['niveau_confiance'] ?? null,
+            ':medicament1' => $medicament1,
+            ':medicament2' => $medicament2,
             ':matricule' => $matricule,
             ':numero' => $numero,
         ]);
@@ -274,4 +264,65 @@ function modifierRapportVisite(string $matricule, int $numero, array $rapport, a
         }
         throw $e;
     }
+}
+
+function assurerSchemaRapportVisite(): void
+{
+    $pdo = connexionPDO();
+
+    $pdo->exec("ALTER TABLE rapport_visite
+        MODIFY RAP_DATEVISITE date NULL,
+        MODIFY RAP_BILAN varchar(255) NULL,
+        MODIFY PRA_NUM int(11) NULL,
+        MODIFY id_motif int(11) NULL");
+
+    $colonnes = $pdo->query("SHOW COLUMNS FROM rapport_visite LIKE 'RAP_NIVEAU_CONFIANCE'")->fetchAll();
+    if ($colonnes === []) {
+        $pdo->exec('ALTER TABLE rapport_visite ADD COLUMN RAP_NIVEAU_CONFIANCE tinyint unsigned NULL AFTER AUTRE_MOTIF_VISITE');
+    }
+}
+
+function getRapportsEnCours(string $matricule): array
+{
+    $pdo = connexionPDO();
+    $req = $pdo->prepare(
+        "SELECT rv.RAP_NUM, rv.RAP_DATEVISITE, rv.RAP_DATESAISIE, rv.RAP_BILAN,
+                rv.RAP_ETAT, rv.PRA_NUM, rv.id_motif, rv.AUTRE_MOTIF_VISITE,
+                rv.RAP_NIVEAU_CONFIANCE, p.PRA_NOM, p.PRA_PRENOM, mv.libelle_motif
+         FROM rapport_visite rv
+         LEFT JOIN praticien p ON p.PRA_NUM = rv.PRA_NUM
+         LEFT JOIN motif_visite mv ON mv.id_motif = rv.id_motif
+         WHERE rv.COL_MATRICULE = :matricule AND rv.RAP_ETAT = 'E'
+         ORDER BY rv.RAP_DATESAISIE DESC, rv.RAP_NUM DESC"
+    );
+    $req->execute([':matricule' => $matricule]);
+    return $req->fetchAll(PDO::FETCH_ASSOC);
+}
+
+function getProchainNumeroRapport(string $matricule): int
+{
+    $pdo = connexionPDO();
+    $req = $pdo->prepare('SELECT COALESCE(MAX(RAP_NUM), 0) + 1 FROM rapport_visite WHERE COL_MATRICULE = :matricule');
+    $req->execute([':matricule' => $matricule]);
+    return (int) $req->fetchColumn();
+}
+
+function getMedicamentsPresentesRapport(string $matricule, int $numero): array
+{
+    $pdo = connexionPDO();
+    $req = $pdo->prepare(
+        'SELECT MED_DEPOTLEGAL_1 AS medicament1, MED_DEPOTLEGAL_2 AS medicament2
+         FROM rapport_visite
+         WHERE COL_MATRICULE = :matricule AND RAP_NUM = :numero'
+    );
+    $req->execute([':matricule' => $matricule, ':numero' => $numero]);
+    $rapport = $req->fetch(PDO::FETCH_ASSOC);
+    if (!$rapport) {
+        return [];
+    }
+
+    return array_values(array_filter([
+        $rapport['medicament1'] ?: null,
+        $rapport['medicament2'] ?: null,
+    ]));
 }
